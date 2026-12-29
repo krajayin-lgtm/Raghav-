@@ -677,6 +677,44 @@
           </label>
         </div>
       </div>
+
+      <div class="panel-card">
+        <div class="panel-head">
+          <h2>Online Cloud Backup (Google Sheet Sync)</h2>
+        </div>
+        <p style="font-size:12px;color:#475569;margin-bottom:10px;">
+          Connect your free <strong>Google Apps Script Web App URL</strong> to save and restore all students, photos, Hisab payments, and receipt numbers online.
+        </p>
+        <div class="backup-status" id="cloudBackupBadge">Cloud Status: Not connected yet.</div>
+        <div class="form-grid" style="margin-bottom:10px;">
+          <div class="field full">
+            <label>Google Apps Script Web App URL</label>
+            <input type="url" id="cloudUrlInput" placeholder="https://script.google.com/macros/s/.../exec"/>
+          </div>
+          <div class="field full">
+            <label>Secret Sync Token (Optional, matches Apps Script)</label>
+            <input type="text" id="cloudTokenInput" placeholder="E.g., SM-8603506464"/>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <button type="button" class="btn-sm" onclick="saveCloudConfig()">&#128279; Save Settings</button>
+          <button type="button" class="btn-primary" onclick="backupToCloud()">&#9729; Backup to Cloud</button>
+          <button type="button" class="btn-sm paid" onclick="restoreFromCloud()">&#128229; Restore from Cloud</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:#0F2C59;">
+          <input type="checkbox" id="cloudAutoSyncChk" onchange="toggleCloudAutoSync(this.checked)"/>
+          <label for="cloudAutoSyncChk" style="cursor:pointer;">Auto-backup to Cloud on Save / Payment (when online)</label>
+        </div>
+        <details style="margin-top:12px;font-size:12px;color:#334155;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:8px 10px;">
+          <summary style="cursor:pointer;font-weight:700;color:#0F2C59;">Google Apps Script Code (1-Time Setup)</summary>
+          <p style="margin:6px 0;">Open a new <strong>Google Sheet → Extensions → Apps Script</strong>, paste the code below, click <strong>Deploy → New deployment → Web app</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>), and paste the URL above:</p>
+          <textarea readonly rows="7" style="width:100%;font-family:monospace;font-size:11px;padding:6px;border:1px solid #CBD5E1;border-radius:6px;">const SHEET_NAME = 'SM_Backup';
+const SECRET_TOKEN = ''; // optional: set same token as app
+function getSheet(){const ss=SpreadsheetApp.getActiveSpreadsheet();return ss.getSheetByName(SHEET_NAME)||ss.insertSheet(SHEET_NAME);}
+function doPost(e){const body=JSON.parse(e.postData.contents||'{}');if(SECRET_TOKEN&amp;&amp;body.token!==SECRET_TOKEN)return ContentService.createTextOutput(JSON.stringify({ok:false,error:'Invalid token'})).setMimeType(ContentService.MimeType.JSON);const sh=getSheet();sh.clear();sh.getRange(1,1).setValue(new Date().toISOString());sh.getRange(1,2).setValue(JSON.stringify(body.payload||{}));return ContentService.createTextOutput(JSON.stringify({ok:true,savedAt:new Date().toISOString()})).setMimeType(ContentService.MimeType.JSON);}
+function doGet(e){const t=(e&amp;&amp;e.parameter&amp;&amp;e.parameter.token)||'';if(SECRET_TOKEN&amp;&amp;t!==SECRET_TOKEN)return ContentService.createTextOutput(JSON.stringify({ok:false,error:'Invalid token'})).setMimeType(ContentService.MimeType.JSON);const sh=getSheet();const savedAt=sh.getRange(1,1).getValue();const raw=sh.getRange(1,2).getValue();return ContentService.createTextOutput(JSON.stringify({ok:true,savedAt:savedAt,payload:raw?JSON.parse(raw):null})).setMimeType(ContentService.MimeType.JSON);}</textarea>
+        </details>
+      </div>
     </section>
   </main>
 
@@ -688,6 +726,7 @@
   const STORE_LAST_BACKUP = 'sm_hub_last_backup_v1';
   const STORE_AUTO_PAID = 'sm_hub_auto_paid_v1';
   const STORE_RECEIPT_SEQ = 'sm_hub_receipt_seq_v1';
+  const STORE_CLOUD_CFG = 'sm_hub_cloud_cfg_v1';
   let lockMode = 'unlock';
 
   function getPin() { return localStorage.getItem(STORE_PIN) || ''; }
@@ -854,6 +893,7 @@
     document.getElementById('stCountBadge').textContent = students.length;
     refreshReceiptDropdown();
     refreshSchoolFilters();
+    if (typeof queueCloudAutoSync === 'function') queueCloudAutoSync();
   }
 
   function saveStudent() {
@@ -1019,6 +1059,130 @@
     document.getElementById('bulkText').value = '';
     alert(`${added} students saved!`);
     switchTab('students');
+  }
+
+
+  // ===== ONLINE CLOUD BACKUP (GOOGLE SHEETS APPS SCRIPT) =====
+  function getCloudConfig() {
+    try { return JSON.parse(localStorage.getItem(STORE_CLOUD_CFG) || '{}'); } catch(e) { return {}; }
+  }
+  function saveCloudConfig(silent) {
+    const url = (document.getElementById('cloudUrlInput').value || '').trim();
+    const token = (document.getElementById('cloudTokenInput').value || '').trim();
+    const autoSync = !!(document.getElementById('cloudAutoSyncChk') && document.getElementById('cloudAutoSyncChk').checked);
+    const prev = getCloudConfig();
+    localStorage.setItem(STORE_CLOUD_CFG, JSON.stringify({ ...prev, url, token, autoSync }));
+    updateCloudStatusUI();
+    if (!silent) alert(url ? 'Cloud backup settings saved!' : 'Cloud URL cleared.');
+  }
+  function toggleCloudAutoSync(enabled) {
+    const prev = getCloudConfig();
+    localStorage.setItem(STORE_CLOUD_CFG, JSON.stringify({ ...prev, autoSync: !!enabled }));
+    updateCloudStatusUI();
+  }
+  function updateCloudStatusUI(customMsg) {
+    const el = document.getElementById('cloudBackupBadge');
+    const cfg = getCloudConfig();
+    if (document.getElementById('cloudUrlInput') && !document.getElementById('cloudUrlInput').value && cfg.url) {
+      document.getElementById('cloudUrlInput').value = cfg.url;
+    }
+    if (document.getElementById('cloudTokenInput') && !document.getElementById('cloudTokenInput').value && cfg.token) {
+      document.getElementById('cloudTokenInput').value = cfg.token;
+    }
+    if (document.getElementById('cloudAutoSyncChk')) {
+      document.getElementById('cloudAutoSyncChk').checked = !!cfg.autoSync;
+    }
+    if (!el) return;
+    if (customMsg) { el.textContent = customMsg; return; }
+    if (!cfg.url) {
+      el.textContent = 'Cloud Status: Not connected. Paste your Apps Script URL below.';
+      el.classList.add('backup-warn');
+      return;
+    }
+    el.classList.remove('backup-warn');
+    if (cfg.lastCloudSync) {
+      const dt = new Date(cfg.lastCloudSync);
+      el.textContent = `Cloud Status: Connected • Last Sync: ${dt.toLocaleDateString('en-IN')} ${dt.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}`;
+    } else {
+      el.textContent = 'Cloud Status: Connected (ready for first backup).';
+    }
+  }
+  async function backupToCloud(silent) {
+    const cfg = getCloudConfig();
+    const url = (document.getElementById('cloudUrlInput')?.value || cfg.url || '').trim();
+    const token = (document.getElementById('cloudTokenInput')?.value || cfg.token || '').trim();
+    if (!url) { if (!silent) alert('Please paste your Google Apps Script Web App URL first.'); return; }
+    if (!navigator.onLine) { if (!silent) alert('You are offline. Connect to internet for cloud backup.'); return; }
+    try {
+      updateCloudStatusUI('Cloud Status: Uploading backup...');
+      const payload = {
+        students,
+        payments,
+        receiptSeq: localStorage.getItem(STORE_RECEIPT_SEQ) || '0',
+        exportedAt: new Date().toISOString()
+      };
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ token, payload })
+      });
+      const data = await res.json();
+      if (!data || !data.ok) throw new Error((data && data.error) || 'Upload failed');
+      const nowIso = data.savedAt || new Date().toISOString();
+      localStorage.setItem(STORE_CLOUD_CFG, JSON.stringify({ ...getCloudConfig(), url, token, lastCloudSync: nowIso }));
+      localStorage.setItem(STORE_LAST_BACKUP, nowIso);
+      updateCloudStatusUI();
+      updateLastBackupUI();
+  if (typeof updateCloudStatusUI === 'function') updateCloudStatusUI();
+      if (!silent) alert('Online Cloud Backup successful!');
+    } catch (err) {
+      updateCloudStatusUI('Cloud Status: Backup failed — check URL/internet.');
+      if (!silent) alert('Cloud backup failed: ' + err.message);
+    }
+  }
+  async function restoreFromCloud() {
+    const cfg = getCloudConfig();
+    const url = (document.getElementById('cloudUrlInput')?.value || cfg.url || '').trim();
+    const token = (document.getElementById('cloudTokenInput')?.value || cfg.token || '').trim();
+    if (!url) { alert('Please paste your Google Apps Script Web App URL first.'); return; }
+    if (!navigator.onLine) { alert('You are offline. Connect to internet to restore.'); return; }
+    if (!confirm('Restore data from Cloud? Current local records will be replaced.')) return;
+    try {
+      updateCloudStatusUI('Cloud Status: Fetching from cloud...');
+      const sep = url.includes('?') ? '&' : '?';
+      const fetchUrl = token ? `${url}${sep}token=${encodeURIComponent(token)}` : url;
+      const res = await fetch(fetchUrl);
+      const data = await res.json();
+      if (!data || !data.ok || !data.payload) throw new Error((data && data.error) || 'No cloud backup found');
+      const pl = data.payload;
+      if (Array.isArray(pl.students)) {
+        students = pl.students;
+        persistStudents();
+        renderStudents();
+      }
+      if (Array.isArray(pl.payments)) {
+        payments = pl.payments;
+        persistPayments();
+        renderHisab();
+      }
+      if (pl.receiptSeq !== undefined) {
+        localStorage.setItem(STORE_RECEIPT_SEQ, String(pl.receiptSeq));
+      }
+      drawReceipt();
+      localStorage.setItem(STORE_CLOUD_CFG, JSON.stringify({ ...getCloudConfig(), url, token, lastCloudSync: data.savedAt || new Date().toISOString() }));
+      updateCloudStatusUI();
+      alert('Data restored from Online Cloud Backup!');
+    } catch (err) {
+      updateCloudStatusUI('Cloud Status: Restore failed.');
+      alert('Cloud restore failed: ' + err.message);
+    }
+  }
+  let cloudSyncTimer = null;
+  function queueCloudAutoSync() {
+    const cfg = getCloudConfig();
+    if (!cfg.autoSync || !cfg.url || !navigator.onLine) return;
+    clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = setTimeout(() => backupToCloud(true), 1500);
   }
 
   function updateLastBackupUI() {
@@ -1534,6 +1698,7 @@
 
   function persistPayments() {
     localStorage.setItem(STORE_PAYMENTS, JSON.stringify(payments));
+    if (typeof queueCloudAutoSync === 'function') queueCloudAutoSync();
   }
 
   function initHisabSelectors() {

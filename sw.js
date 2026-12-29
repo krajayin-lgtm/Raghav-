@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sm-fee-card-v22';
+const CACHE_NAME = 'sm-fee-card-v23';
 const ASSETS = [
   './',
   './index.html',
