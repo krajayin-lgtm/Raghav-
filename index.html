@@ -339,8 +339,10 @@
       <div style="font-size:38px;">&#128274;</div>
       <h2 id="lockTitle" style="color:#0F2C59;margin-top:8px;">Success Mantraa Fee Card</h2>
       <p id="lockDesc" style="font-size:12.5px;color:#475569;margin-top:4px;">Set your 4-digit PIN for the first time.</p>
+      <input type="password" id="lockOldPinInput" inputmode="numeric" placeholder="Enter Current PIN" style="display:none;" onkeydown="if(event.key==='Enter')submitLockPin()"/>
       <input type="password" id="lockPinInput" inputmode="numeric" placeholder="Enter PIN" onkeydown="if(event.key==='Enter')submitLockPin()"/>
       <input type="password" id="lockPinConfirm" inputmode="numeric" placeholder="Re-enter PIN" style="display:none;" onkeydown="if(event.key==='Enter')submitLockPin()"/>
+      <input type="password" id="lockRecoveryInput" placeholder="Custom Recovery Code (Optional)" style="display:none;" onkeydown="if(event.key==='Enter')submitLockPin()"/>
       <button type="button" class="btn-primary" style="width:100%;margin-top:12px;" id="lockSubmitBtn" onclick="submitLockPin()">Unlock</button>
       <div class="lock-err" id="lockErrMsg"></div>
       <div>
@@ -727,43 +729,76 @@ function doGet(e){const t=(e&amp;&amp;e.parameter&amp;&amp;e.parameter.token)||'
   const STORE_AUTO_PAID = 'sm_hub_auto_paid_v1';
   const STORE_RECEIPT_SEQ = 'sm_hub_receipt_seq_v1';
   const STORE_CLOUD_CFG = 'sm_hub_cloud_cfg_v1';
+  const STORE_RECOVERY_KEY = 'sm_hub_recovery_key_v1';
   let lockMode = 'unlock';
 
   function getPin() { return localStorage.getItem(STORE_PIN) || ''; }
   function showLockScreen(mode) {
     lockMode = mode;
     const ov = document.getElementById('appLockScreen');
+    const pOld = document.getElementById('lockOldPinInput');
     const p1 = document.getElementById('lockPinInput');
     const p2 = document.getElementById('lockPinConfirm');
+    const pRec = document.getElementById('lockRecoveryInput');
     const t = document.getElementById('lockTitle');
     const d = document.getElementById('lockDesc');
     const btn = document.getElementById('lockSubmitBtn');
     const rst = document.getElementById('lockResetBtn');
     document.getElementById('lockErrMsg').textContent = '';
+    if (pOld) pOld.value = '';
     p1.value = ''; p2.value = '';
+    if (pRec) pRec.value = localStorage.getItem(STORE_RECOVERY_KEY) || '';
     ov.classList.remove('unlocked');
-    if (mode === 'setup' || mode === 'change') {
-      t.textContent = mode === 'setup' ? 'Set New PIN' : 'Change PIN';
+    if (mode === 'setup') {
+      t.textContent = 'Set New PIN';
       d.textContent = 'Enter at least a 4-digit PIN twice.';
+      if (pOld) pOld.style.display = 'none';
+      if (pRec) pRec.style.display = 'block';
+      p1.placeholder = 'Enter New PIN';
+      p2.placeholder = 'Re-enter New PIN';
       p2.style.display = 'block';
       btn.textContent = 'Save PIN & Unlock';
       rst.style.display = 'none';
+    } else if (mode === 'change') {
+      t.textContent = 'Change PIN';
+      d.textContent = 'Enter your current PIN, then set a new 4-digit PIN.';
+      if (pOld) pOld.style.display = 'block';
+      if (pRec) pRec.style.display = 'block';
+      p1.placeholder = 'Enter New PIN';
+      p2.placeholder = 'Re-enter New PIN';
+      p2.style.display = 'block';
+      btn.textContent = 'Update PIN & Unlock';
+      rst.style.display = 'inline-block';
     } else {
       t.textContent = 'Success Mantraa Fee Card';
       d.textContent = 'Enter your PIN to unlock the app.';
+      if (pOld) pOld.style.display = 'none';
+      if (pRec) pRec.style.display = 'none';
+      p1.placeholder = 'Enter PIN';
       p2.style.display = 'none';
       btn.textContent = 'Unlock';
       rst.style.display = 'inline-block';
     }
   }
   function submitLockPin() {
+    const pOld = (document.getElementById('lockOldPinInput')?.value || '').trim();
     const p1 = (document.getElementById('lockPinInput').value || '').trim();
     const p2 = (document.getElementById('lockPinConfirm').value || '').trim();
+    const pRec = (document.getElementById('lockRecoveryInput')?.value || '').trim();
     const err = document.getElementById('lockErrMsg');
-    if (lockMode === 'setup' || lockMode === 'change') {
+    if (lockMode === 'change') {
+      if (pOld !== getPin()) { err.textContent = 'Current PIN is incorrect!'; return; }
+      if (p1.length < 4) { err.textContent = 'Enter at least 4 digits for new PIN.'; return; }
+      if (p1 !== p2) { err.textContent = 'New PINs do not match.'; return; }
+      localStorage.setItem(STORE_PIN, p1);
+      if (pRec) localStorage.setItem(STORE_RECOVERY_KEY, pRec);
+      document.getElementById('appLockScreen').classList.add('unlocked');
+      alert('PIN updated successfully!');
+    } else if (lockMode === 'setup') {
       if (p1.length < 4) { err.textContent = 'Enter at least 4 digits.'; return; }
       if (p1 !== p2) { err.textContent = 'PINs do not match.'; return; }
       localStorage.setItem(STORE_PIN, p1);
+      if (pRec) localStorage.setItem(STORE_RECOVERY_KEY, pRec);
       document.getElementById('appLockScreen').classList.add('unlocked');
     } else {
       if (p1 === getPin()) document.getElementById('appLockScreen').classList.add('unlocked');
@@ -773,12 +808,16 @@ function doGet(e){const t=(e&amp;&amp;e.parameter&amp;&amp;e.parameter.token)||'
   function lockAppNow() { showLockScreen(getPin() ? 'unlock' : 'setup'); }
   function startChangePinFromApp() { showLockScreen('change'); }
   function resetLockPin() {
-    const v = prompt('Enter registered 10-digit mobile number:');
+    const savedRec = (localStorage.getItem(STORE_RECOVERY_KEY) || '').trim();
+    const v = prompt(savedRec ? 'Enter your custom Recovery Code:' : 'Enter registered 10-digit mobile number (default):');
     if (v === null) return;
-    if (v.replace(/\D/g,'') === '8603506464') {
+    const entered = v.trim();
+    if (savedRec ? (entered === savedRec) : (entered.replace(/\D/g,'') === '8603506464')) {
       localStorage.removeItem(STORE_PIN);
       showLockScreen('setup');
-    } else alert('Invalid mobile number!');
+    } else {
+      alert(savedRec ? 'Invalid Recovery Code!' : 'Invalid mobile number!');
+    }
   }
 
 
